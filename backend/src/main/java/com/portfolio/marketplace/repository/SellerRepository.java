@@ -15,6 +15,9 @@ public interface SellerRepository extends JpaRepository<SellerEntity, Long> {
 
     Optional<SellerEntity> findBySellerCodeIgnoreCase(String sellerCode);
 
+    @Query("SELECT s.id FROM SellerEntity s WHERE UPPER(s.sellerCode) = UPPER(:code)")
+    Optional<Long> findIdBySellerCodeIgnoreCase(@Param("code") String code);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT s FROM SellerEntity s WHERE s.id IN :ids ORDER BY s.id ASC")
     List<SellerEntity> findAllByIdInForUpdateOrdered(@Param("ids") Collection<Long> ids);

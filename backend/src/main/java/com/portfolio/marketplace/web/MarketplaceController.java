@@ -93,6 +93,11 @@ public class MarketplaceController {
         return Map.of("publishedCount", outboxRelay.relayOnce());
     }
 
+    @PostMapping("/outbox/requeue-dead-letters")
+    public Map<String, Integer> requeueDeadLetters() {
+        return Map.of("requeuedCount", outboxRelay.requeueDeadLetters());
+    }
+
     @GetMapping("/dashboard/summary")
     public DashboardSummaryResponse summary() {
         return service.getDashboardSummary();

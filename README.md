@@ -16,7 +16,7 @@ Sistema full-stack de **divisão de pagamentos (split) e liquidação em lote pa
   - **Estorno parcial proporcional concorrente (`POST /api/v1/orders/{orderCode}/refunds`):** adquire `PESSIMISTIC_WRITE` no pedido e no vendedor, impede *over-refund* sob concorrência (validado com 6 threads disputando o saldo restante) e zera o arredondamento no último centavo estornado.
   - **Liquidação e repasse em lote (`POST /api/v1/settlements/batches`):** bloqueia vendedores elegíveis em ordem determinística de `id` (evitando deadlock), gera `settlement_batches` + `settlement_payouts`, lança partida dobrada e grava evento no outbox.
   - **Idempotência obrigatória:** todas as rotas financeiras (`POST /orders`, `/refunds`, `/settlements/batches`) exigem `Idempotency-Key` com hash `SHA-256` (replay `200`, conflito de payload `409`).
-  - **Kafka com Transactional Outbox (`OutboxRelayService`):** eventos gravados na mesma transação do banco e entregues ao tópico `marketplace.settlement.events` (validado offline com `@EmbeddedKafka` e no Docker Compose com Kafka KRaft 3.8 + `kafka-init`).
+  - **Kafka com Transactional Outbox (`OutboxRelayService`):** eventos gravados na mesma transação do banco e entregues ao tópico `marketplace.settlement.events` via `TransactionTemplate` (validado offline com `@EmbeddedKafka` e no Docker Compose com Kafka KRaft 3.8 + `kafka-init`), com recuperação de `DEAD_LETTER` via `POST /api/v1/outbox/requeue-dead-letters`.
   - **Segurança:** filtro *default-deny* por caminho normalizado (`X-API-Key`, >= 16 chars sem `<...>`), Jackson estrito e `ProblemDetail` RFC 7807.
 - **`frontend/` (Angular 21 standalone + Signals + Nginx):**
   - Painel operacional com KPIs, gestão de vendedores, captura de pedidos com prévia de split, execução de repasses em lote, visualização do ledger de partida dobrada e fila do outbox Kafka.
@@ -49,6 +49,7 @@ docker compose up -d --build
 ### Limitações conhecidas
 
 - A liquidação opera em moeda única `USD` para manter os saldos dos vendedores homogêneos sem taxa de câmbio.
+- Um estorno efetuado após o repasse em lote pode deixar o saldo disponível do vendedor negativo (dívida compensada em vendas futuras).
 - O repasse bancário (`BANK_SETTLEMENT_OUTBOUND`) é simulado no ledger e publicado no Kafka sem integração com PSP pago.
 
 ---

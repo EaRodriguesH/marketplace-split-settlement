@@ -9,7 +9,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
 import java.util.List;
@@ -23,15 +23,18 @@ public class OutboxRelayService {
     private final OutboxEventRepository outboxRepository;
     private final KafkaTemplate<String, String> kafkaTemplate;
     private final AppConfig.OutboxProperties properties;
+    private final TransactionTemplate txTemplate;
     private final Clock clock;
 
     public OutboxRelayService(OutboxEventRepository outboxRepository,
                               KafkaTemplate<String, String> kafkaTemplate,
                               AppConfig.OutboxProperties properties,
+                              TransactionTemplate txTemplate,
                               Clock clock) {
         this.outboxRepository = outboxRepository;
         this.kafkaTemplate = kafkaTemplate;
         this.properties = properties;
+        this.txTemplate = txTemplate;
         this.clock = clock;
     }
 
@@ -42,22 +45,36 @@ public class OutboxRelayService {
         }
     }
 
-    @Transactional
     public int relayOnce() {
-        List<OutboxEventEntity> pending = outboxRepository.findPendingForUpdate(PageRequest.of(0, 25));
-        int publishedCount = 0;
-        for (OutboxEventEntity event : pending) {
-            try {
-                kafkaTemplate.send(properties.topic(), event.getAggregateId(), event.getPayloadJson())
-                        .get(5, TimeUnit.SECONDS);
-                event.markPublished(clock.instant());
-                publishedCount++;
-            } catch (Exception ex) {
-                log.warn("Failed publishing outbox event {}: {}", event.getEventId(), ex.getMessage());
-                event.markFailed(ex.getMessage(), properties.maxAttempts());
+        Integer published = txTemplate.execute(status -> {
+            List<OutboxEventEntity> pending = outboxRepository.findPendingForUpdate(PageRequest.of(0, 25));
+            int publishedCount = 0;
+            for (OutboxEventEntity event : pending) {
+                try {
+                    kafkaTemplate.send(properties.topic(), event.getAggregateId(), event.getPayloadJson())
+                            .get(5, TimeUnit.SECONDS);
+                    event.markPublished(clock.instant());
+                    publishedCount++;
+                } catch (Exception ex) {
+                    log.warn("Failed publishing outbox event {}: {}", event.getEventId(), ex.getMessage());
+                    event.markFailed(ex.getMessage(), properties.maxAttempts());
+                }
+                outboxRepository.save(event);
             }
-            outboxRepository.save(event);
-        }
-        return publishedCount;
+            return publishedCount;
+        });
+        return published != null ? published : 0;
+    }
+
+    public int requeueDeadLetters() {
+        Integer count = txTemplate.execute(status -> {
+            List<OutboxEventEntity> dead = outboxRepository.findDeadLettersForUpdate();
+            for (OutboxEventEntity e : dead) {
+                e.requeue();
+            }
+            outboxRepository.saveAll(dead);
+            return dead.size();
+        });
+        return count != null ? count : 0;
     }
 }

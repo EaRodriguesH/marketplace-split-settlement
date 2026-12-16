@@ -13,7 +13,7 @@ public final class MarketplaceDtos {
     public record CreateSellerRequest(
             @NotBlank @Size(max = 64) @Pattern(regexp = "^[A-Za-z0-9_-]+$", message = "sellerCode must be alphanumeric with _ or -") String sellerCode,
             @NotBlank @Size(max = 160) String name,
-            @Min(0) @Max(5000) int commissionBps
+            @NotNull @Min(0) @Max(5000) Integer commissionBps
     ) {}
 
     public record SellerResponse(
@@ -36,7 +36,7 @@ public final class MarketplaceDtos {
     public record CreateOrderRequest(
             @NotBlank @Size(max = 64) String buyerId,
             @NotBlank @Pattern(regexp = "^USD$", message = "currency must be USD") String currency,
-            @NotEmpty @Size(max = 50) @Valid List<OrderItemInput> items
+            @NotEmpty @Size(max = 50) List<@NotNull @Valid OrderItemInput> items
     ) {}
 
     public record SplitItemResponse(

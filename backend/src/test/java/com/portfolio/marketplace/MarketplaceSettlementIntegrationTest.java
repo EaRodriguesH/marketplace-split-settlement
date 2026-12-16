@@ -192,9 +192,33 @@ class MarketplaceSettlementIntegrationTest {
         String batchCode = objectMapper.readTree(batchRes.getResponse().getContentAsString()).get("batchCode").asText();
         assertDoubleEntryBalanced(batchCode);
 
-        // Relay outbox to EmbeddedKafka and verify real Kafka delivery
+        // Relay outbox via scheduledRelay path (testing TransactionTemplate, no @Transactional self-invocation bug)
         int published = outboxRelay.relayOnce();
         assertThat(published).isGreaterThanOrEqualTo(4); // 1 order + 2 refunds + 1 batch
+
+        // Validation regressions: missing commissionBps -> 400; items:[null] -> 400
+        mockMvc.perform(post("/api/v1/sellers")
+                        .header("X-API-Key", API_KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"sellerCode":"NO-BPS","name":"Missing BPS"}
+                                """))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(post("/api/v1/orders")
+                        .header("X-API-Key", API_KEY)
+                        .header("Idempotency-Key", "null-item-" + sfx)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"buyerId":"B1","currency":"USD","items":[null]}
+                                """))
+                .andExpect(status().isBadRequest());
+
+        // Requeue dead-letters endpoint works cleanly
+        mockMvc.perform(post("/api/v1/outbox/requeue-dead-letters")
+                        .header("X-API-Key", API_KEY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.requeuedCount").value(0));
 
         Map<String, Object> consumerProps = Map.of(
                 ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, embeddedKafka.getBrokersAsString(),

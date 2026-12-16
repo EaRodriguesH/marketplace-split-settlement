@@ -15,5 +15,9 @@ public interface OutboxEventRepository extends JpaRepository<OutboxEventEntity, 
     @Query("SELECT e FROM OutboxEventEntity e WHERE e.status = 'PENDING' ORDER BY e.createdAt ASC, e.id ASC")
     List<OutboxEventEntity> findPendingForUpdate(Pageable pageable);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT e FROM OutboxEventEntity e WHERE e.status = 'DEAD_LETTER' ORDER BY e.createdAt ASC, e.id ASC")
+    List<OutboxEventEntity> findDeadLettersForUpdate();
+
     List<OutboxEventEntity> findTop50ByOrderByCreatedAtDescIdDesc();
 }

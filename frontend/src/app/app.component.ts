@@ -94,12 +94,22 @@ import {
             <button (click)="submitOrder()">Capture Order</button>
           </div>
           <small style="color:var(--muted)">
-            Preview (10%): fee {{ fmt(preview().platformFeeCents) }} / seller net {{ fmt(preview().sellerNetCents) }}
+            Preview ({{ (selectedCommissionBps() / 100).toFixed(2) }}%): fee {{ fmt(preview().platformFeeCents) }} / seller net {{ fmt(preview().sellerNetCents) }}
           </small>
         </div>
         <div class="card">
+          <h3 style="margin-top:0">Issue Partial Refund</h3>
+          <div class="row">
+            <input [(ngModel)]="refundOrderCode" placeholder="Order Code (ORD-...)" />
+            <input type="number" [(ngModel)]="refundItemId" placeholder="Item ID" />
+            <input type="number" [(ngModel)]="refundAmountCents" placeholder="Refund cents" />
+            <input [(ngModel)]="refundReason" placeholder="Reason" />
+            <button class="secondary" (click)="submitRefund()">Refund Item</button>
+          </div>
+        </div>
+        <div class="card">
           <table>
-            <thead><tr><th>Order</th><th>Buyer</th><th>Gross</th><th>Platform Fee</th><th>Seller Net</th><th>Refunded</th><th>Status</th></tr></thead>
+            <thead><tr><th>Order</th><th>Buyer</th><th>Gross</th><th>Platform Fee</th><th>Seller Net</th><th>Refunded</th><th>Items (ID / Remaining)</th><th>Status</th></tr></thead>
             <tbody>
               @for (o of orders(); track o.orderCode) {
                 <tr>
@@ -109,6 +119,11 @@ import {
                   <td>{{ fmt(o.totalPlatformFeeCents) }}</td>
                   <td>{{ fmt(o.totalSellerNetCents) }}</td>
                   <td>{{ fmt(o.totalRefundedCents) }}</td>
+                  <td>
+                    @for (it of o.items; track it.itemId) {
+                      <div>#{{ it.itemId }} ({{ it.sellerCode }}): {{ fmt(it.remainingGrossCents) }} left</div>
+                    }
+                  </td>
                   <td>{{ o.status }}</td>
                 </tr>
               }
@@ -203,14 +218,25 @@ export class AppComponent {
   orderDesc = 'Marketplace Item';
   orderGrossCents = 10000;
 
+  refundOrderCode = '';
+  refundItemId = 0;
+  refundAmountCents = 1000;
+  refundReason = 'Customer partial return';
+
   constructor(private readonly api: ApiService) {}
 
   fmt(cents: number): string {
     return formatCents(cents);
   }
 
+  selectedCommissionBps(): number {
+    const code = this.orderSellerCode.trim().toUpperCase();
+    const match = this.sellers().find((s) => s.sellerCode.toUpperCase() === code);
+    return match ? match.commissionBps : 1000;
+  }
+
   preview() {
-    return computeSplitPreview(Number(this.orderGrossCents), 1000);
+    return computeSplitPreview(Number(this.orderGrossCents), this.selectedCommissionBps());
   }
 
   connect(): void {
@@ -263,6 +289,23 @@ export class AppComponent {
         this.refreshAll();
       },
       error: (e) => this.errorMsg.set(e?.error?.detail ?? 'Failed to create order')
+    });
+  }
+
+  submitRefund(): void {
+    this.errorMsg.set('');
+    this.okMsg.set('');
+    const idem = `ui-ref-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    this.api.refundItem(this.refundOrderCode.trim(), {
+      orderItemId: Number(this.refundItemId),
+      refundAmountCents: Number(this.refundAmountCents),
+      reason: this.refundReason
+    }, idem).subscribe({
+      next: () => {
+        this.okMsg.set(`Partial refund recorded for ${this.refundOrderCode}`);
+        this.refreshAll();
+      },
+      error: (e) => this.errorMsg.set(e?.error?.detail ?? 'Failed to issue refund')
     });
   }
 

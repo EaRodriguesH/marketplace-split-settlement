@@ -81,4 +81,10 @@ public class OutboxEventEntity {
             this.status = "DEAD_LETTER";
         }
     }
+
+    public void requeue() {
+        this.status = "PENDING";
+        this.attempts = 0;
+        this.lastError = null;
+    }
 }

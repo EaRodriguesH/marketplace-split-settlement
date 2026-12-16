@@ -90,22 +90,27 @@ public class MarketplaceSettlementService {
                     return handleExistingOrderReplay(existing.get(), reqHash);
                 }
 
-                // Resolve sellers and lock them in deterministic ID order to prevent deadlocks
+                // Resolve only seller IDs before locking so Hibernate L1 cache never returns stale balances
                 Map<String, Long> sellerIdsByCode = new LinkedHashMap<>();
                 for (OrderItemInput item : req.items()) {
                     String code = item.sellerCode().trim().toUpperCase(Locale.ROOT);
                     if (!sellerIdsByCode.containsKey(code)) {
-                        SellerEntity s = sellerRepository.findBySellerCodeIgnoreCase(code)
+                        Long id = sellerRepository.findIdBySellerCodeIgnoreCase(code)
                                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Seller Not Found", "Unknown seller: " + code));
-                        if (!s.isActive()) {
-                            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "Seller Inactive", "Seller is inactive: " + code);
-                        }
-                        sellerIdsByCode.put(code, s.getId());
+                        sellerIdsByCode.put(code, id);
                     }
                 }
                 List<SellerEntity> lockedSellers = sellerRepository.findAllByIdInForUpdateOrdered(sellerIdsByCode.values());
+                // Re-check idempotency after acquiring locks for concurrent identical requests
+                Optional<MarketplaceOrderEntity> existingAfterLock = orderRepository.findByIdempotencyKey(cleanKey);
+                if (existingAfterLock.isPresent()) {
+                    return handleExistingOrderReplay(existingAfterLock.get(), reqHash);
+                }
                 Map<String, SellerEntity> sellersByCode = new HashMap<>();
                 for (SellerEntity s : lockedSellers) {
+                    if (!s.isActive()) {
+                        throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "Seller Inactive", "Seller is inactive: " + s.getSellerCode());
+                    }
                     sellersByCode.put(s.getSellerCode(), s);
                 }
 
@@ -188,9 +193,11 @@ public class MarketplaceSettlementService {
         }
     }
 
+    private record RefundHashPayload(String orderCode, CreateRefundRequest request) {}
+
     public IdempotentResult<RefundResponse> createRefund(String orderCode, CreateRefundRequest req, String idempotencyKey) {
         String cleanKey = requireIdempotencyKey(idempotencyKey);
-        String reqHash = canonicalHash(Map.of("orderCode", orderCode.trim(), "req", req));
+        String reqHash = canonicalHash(new RefundHashPayload(orderCode.trim(), req));
 
         try {
             return txTemplate.execute(status -> {
@@ -201,6 +208,12 @@ public class MarketplaceSettlementService {
 
                 MarketplaceOrderEntity order = orderRepository.findByOrderCodeForUpdate(orderCode.trim())
                         .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Order Not Found", "Unknown order: " + orderCode));
+
+                // Re-check idempotency after acquiring pessimistic lock so concurrent retries replay cleanly
+                Optional<OrderRefundEntity> existingAfterLock = refundRepository.findByIdempotencyKey(cleanKey);
+                if (existingAfterLock.isPresent()) {
+                    return handleExistingRefundReplay(existingAfterLock.get(), order.getOrderCode(), reqHash);
+                }
 
                 List<OrderSplitItemEntity> items = splitItemRepository.findByOrderIdOrderByIdAsc(order.getId());
                 OrderSplitItemEntity target = items.stream()
@@ -297,6 +310,11 @@ public class MarketplaceSettlementService {
                 }
 
                 List<SellerEntity> eligible = sellerRepository.findEligibleForSettlementForUpdate();
+                // Re-check idempotency after acquiring locks so concurrent identical batch requests replay 200
+                Optional<SettlementBatchEntity> existingAfterLock = batchRepository.findByIdempotencyKey(cleanKey);
+                if (existingAfterLock.isPresent()) {
+                    return handleExistingBatchReplay(existingAfterLock.get(), reqHash);
+                }
                 if (eligible.isEmpty()) {
                     throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "Nothing To Settle",
                             "No active sellers currently have a positive available balance");

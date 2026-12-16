@@ -1,0 +1,54 @@
+server:
+  port: ${SERVER_PORT:8092}
+  forward-headers-strategy: native
+
+spring:
+  application:
+    name: marketplace-split-settlement
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:h2:mem:marketplace;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH}
+    username: ${SPRING_DATASOURCE_USERNAME:sa}
+    password: ${SPRING_DATASOURCE_PASSWORD:}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  flyway:
+    enabled: true
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+  kafka:
+    bootstrap-servers: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      properties:
+        enable.idempotence: true
+        delivery.timeout.ms: 5000
+        request.timeout.ms: 3000
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: never
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+
+app:
+  security:
+    api-key: ${APP_API_KEY:}
+  outbox:
+    topic: ${APP_OUTBOX_TOPIC:marketplace.settlement.events}
+    relay-enabled: ${APP_OUTBOX_RELAY_ENABLED:true}
+    poll-interval-ms: ${APP_OUTBOX_POLL_INTERVAL_MS:2000}
+    max-attempts: ${APP_OUTBOX_MAX_ATTEMPTS:5}

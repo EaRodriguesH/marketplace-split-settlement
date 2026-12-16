@@ -1,0 +1,11 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:marketplace_test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1
+    username: sa
+    password: ""
+
+app:
+  security:
+    api-key: test-marketplace-api-key-12345678
+  outbox:
+    relay-enabled: false
